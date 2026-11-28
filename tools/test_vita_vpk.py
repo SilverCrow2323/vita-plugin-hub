@@ -93,5 +93,46 @@ class VitaVpkVerificationTests(unittest.TestCase):
                 verify_vpk(str(path), "VPHB00001", "VitaPluginHub", "00.21")
 
 
+
+    def test_rejects_casefolded_duplicate_vpk_paths(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "app.vpk"
+            make_vpk(path, extra={"SCE_SYS/ICON0.PNG": b"duplicate"})
+            with self.assertRaisesRegex(VpkError, "case-colliding"):
+                verify_vpk(str(path), "VPHB00001", "VitaPluginHub", "00.21")
+
+    def test_rejects_expanded_size_budget(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "app.vpk"
+            make_vpk(path)
+            with self.assertRaisesRegex(VpkError, "expanded-size limit"):
+                verify_vpk(
+                    str(path), "VPHB00001", "VitaPluginHub", "00.21",
+                    max_expanded_bytes=64,
+                )
+
+    def test_rejects_entry_count_budget(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "app.vpk"
+            make_vpk(path)
+            with self.assertRaisesRegex(VpkError, "entry-count limit"):
+                verify_vpk(
+                    str(path), "VPHB00001", "VitaPluginHub", "00.21",
+                    max_entries=4,
+                )
+
+    def test_rejects_symlinked_vpk_path(self):
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory) / "app.vpk"
+            alias = Path(directory) / "alias.vpk"
+            make_vpk(target)
+            try:
+                alias.symlink_to(target)
+            except (OSError, NotImplementedError):
+                self.skipTest("symlinks are unavailable on this platform")
+            with self.assertRaisesRegex(VpkError, "symbolic link"):
+                verify_vpk(str(alias), "VPHB00001", "VitaPluginHub", "00.21")
+
+
 if __name__ == "__main__":
     unittest.main()
