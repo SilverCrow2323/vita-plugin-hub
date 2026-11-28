@@ -47,3 +47,8 @@ Acceptance: a signed-off hardware matrix, reproducible VPK checksum and release 
 - [Validate/build run #46165569167](https://github.com/SilverCrow2323/vita-plugin-hub/actions/runs/46165569167) passed source snapshot verification before extraction, host verifier tests, catalogue validation, VitaSDK version normalization, VPK verification, host smoke tests and JSON checks.
 - The VitaSDK job built and verified the VPK layout, assets and SFO identity, generated SHA-256 and uploaded an artifact. GitHub Release publication was skipped.
 - No physical Vita install, plugin activation or taiHEN/Adrenaline mutation was tested; the hub remains a read-only catalogue/verifier.
+
+## Release readiness verification — 2026-11-28
+
+- Workflow evidence: https://github.com/SilverCrow2323/vita-plugin-hub/actions/runs/46180473724.
+- Catalog/host validation and Vita VPK build passed. The GitHub release-publish job was skipped, as required for this session. No physical Vita install or plugin activation is certified.
