@@ -10,7 +10,7 @@ import stat
 import struct
 import sys
 import zipfile
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 from typing import Dict
 
 SFO_HEADER = struct.Struct("<4sIIII")
@@ -25,6 +25,10 @@ REQUIRED_FILES = {
     "plugins.json",
     "cacert.pem",
 }
+MAX_VPK_ENTRIES = 64
+MAX_VPK_EXPANDED_BYTES = 64 * 1024 * 1024
+MAX_VPK_ENTRY_BYTES = 32 * 1024 * 1024
+MAX_VPK_COMPRESSION_RATIO = 200
 
 
 class VpkError(ValueError):
@@ -74,31 +78,87 @@ def parse_sfo(data: bytes) -> Dict[str, str]:
     return values
 
 
-def verify_vpk(path: str, title_id: str, title: str, app_version: str) -> Dict[str, object]:
+def _reject_symlink_path(path: Path) -> None:
+    absolute = Path(os.path.abspath(os.fspath(path)))
+    current = Path(absolute.anchor)
+    for component in absolute.parts[1:]:
+        current = current / component
+        if current.is_symlink():
+            raise VpkError("VPK path contains a symbolic link: %s" % current)
+
+
+def verify_vpk(
+    path: str,
+    title_id: str,
+    title: str,
+    app_version: str,
+    *,
+    max_entries: int = MAX_VPK_ENTRIES,
+    max_expanded_bytes: int = MAX_VPK_EXPANDED_BYTES,
+    max_entry_bytes: int = MAX_VPK_ENTRY_BYTES,
+    max_compression_ratio: float = MAX_VPK_COMPRESSION_RATIO,
+) -> Dict[str, object]:
+    source = Path(path)
+    _reject_symlink_path(source)
+    if not source.is_file():
+        raise VpkError("VPK path must be an existing regular file")
     try:
-        archive = zipfile.ZipFile(path, "r")
+        archive = zipfile.ZipFile(source, "r")
     except (OSError, zipfile.BadZipFile) as exc:
         raise VpkError("cannot open VPK: %s" % exc) from exc
 
     with archive:
         infos = archive.infolist()
-        names = [info.filename for info in infos]
-        if len(names) != len(set(names)):
-            raise VpkError("duplicate VPK paths are not allowed")
-        if set(names) != REQUIRED_FILES:
-            missing = sorted(REQUIRED_FILES - set(names))
-            extra = sorted(set(names) - REQUIRED_FILES)
-            raise VpkError("VPK contents mismatch (missing=%r extra=%r)" % (missing, extra))
+        if len(infos) > max_entries:
+            raise VpkError("VPK exceeds the configured entry-count limit")
 
+        names = [info.filename for info in infos]
+        exact_names = set()
+        folded_names = set()
+        expanded_total = 0
         for info in infos:
-            entry_path = PurePosixPath(info.filename)
-            if info.filename.startswith("/") or "\\" in info.filename or ".." in entry_path.parts:
-                raise VpkError("unsafe VPK path: %s" % info.filename)
+            name = info.filename
+            entry_path = PurePosixPath(name)
+            if (
+                not name
+                or name.startswith("/")
+                or "\\" in name
+                or ":" in name
+                or any(ord(char) < 32 or ord(char) == 127 for char in name)
+                or ".." in entry_path.parts
+            ):
+                raise VpkError("unsafe VPK path: %s" % name)
+            folded = entry_path.as_posix().casefold()
+            if folded in folded_names:
+                raise VpkError("duplicate or case-colliding VPK paths are not allowed")
+            folded_names.add(folded)
+            exact_names.add(name)
+
+            if info.flag_bits & 0x1:
+                raise VpkError("encrypted VPK entries are not supported: %s" % name)
             mode = (info.external_attr >> 16) & 0xFFFF
-            if stat.S_ISLNK(mode):
-                raise VpkError("symbolic links are not allowed: %s" % info.filename)
-            if info.file_size > 32 * 1024 * 1024:
-                raise VpkError("unexpectedly large VPK entry: %s" % info.filename)
+            kind = stat.S_IFMT(mode)
+            if kind not in (0, stat.S_IFREG):
+                raise VpkError("special filesystem entries are not allowed: %s" % name)
+            if info.file_size < 0 or info.compress_size < 0:
+                raise VpkError("invalid VPK entry size: %s" % name)
+            if info.file_size > max_entry_bytes:
+                raise VpkError("VPK entry exceeds the configured size limit: %s" % name)
+            expanded_total += info.file_size
+            if expanded_total > max_expanded_bytes:
+                raise VpkError("VPK exceeds the configured expanded-size limit")
+            if info.file_size >= 64 * 1024 and (
+                info.compress_size == 0
+                or info.file_size > info.compress_size * max_compression_ratio
+            ):
+                raise VpkError("suspicious VPK compression ratio: %s" % name)
+
+        if len(names) != len(exact_names):
+            raise VpkError("duplicate VPK paths are not allowed")
+        if exact_names != REQUIRED_FILES:
+            missing = sorted(REQUIRED_FILES - exact_names)
+            extra = sorted(exact_names - REQUIRED_FILES)
+            raise VpkError("VPK contents mismatch (missing=%r extra=%r)" % (missing, extra))
 
         bad_member = archive.testzip()
         if bad_member is not None:
@@ -129,7 +189,7 @@ def verify_vpk(path: str, title_id: str, title: str, app_version: str) -> Dict[s
 
         return {
             "entries": len(infos),
-            "vpk_bytes": os.path.getsize(path),
+            "vpk_bytes": os.path.getsize(source),
             "eboot_bytes": len(executable),
             "title": sfo["TITLE"],
             "title_id": sfo["TITLE_ID"],
