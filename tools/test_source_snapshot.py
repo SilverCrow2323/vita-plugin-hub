@@ -88,5 +88,34 @@ class SourceSnapshotTests(unittest.TestCase):
         self.assertTrue(any("duplicate source archive member" in item for item in inspect_tar_archive(archive)))
 
 
+
+    def test_rejects_casefolded_parent_collisions(self):
+        archive = make_tar([
+            ("Src/One/file.c", "file", b"one"),
+            ("src/Two/file.c", "file", b"two"),
+        ])
+        self.assertTrue(any(
+            "case-colliding source archive path component" in item
+            for item in inspect_tar_archive(archive)
+        ))
+
+    def test_rejects_file_directory_prefix_conflicts(self):
+        archive = make_tar([
+            ("src/module", "file", b"file"),
+            ("src/module/entry.c", "file", b"child"),
+        ])
+        self.assertTrue(any(
+            "file/directory source archive path conflict" in item
+            for item in inspect_tar_archive(archive)
+        ))
+
+    def test_accepts_explicit_directory_with_regular_children(self):
+        archive = make_tar([
+            ("src", "dir", b""),
+            ("src/main.c", "file", b"int main(void) {}"),
+        ])
+        self.assertEqual(inspect_tar_archive(archive), [])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
