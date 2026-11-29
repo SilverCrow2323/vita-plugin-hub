@@ -42,7 +42,10 @@ def inspect_tar_archive(payload: bytes) -> list[str]:
     if len(members) > MAX_MEMBERS:
         return ["source archive exceeds the member-count budget"]
 
-    seen: set[str] = set()
+    # Track path components, not only complete names: case-folded parent
+    # collisions and file/directory prefix conflicts break on Vita filesystems.
+    nodes: dict[str, tuple[str, bool, bool]] = {}
+    root_seen = False
     expanded = 0
     regular_files = 0
     for member in members:
@@ -60,33 +63,52 @@ def inspect_tar_archive(payload: bytes) -> list[str]:
             continue
         if normalized == ".":
             if member.isdir():
-                if normalized in seen:
+                if root_seen:
                     errors.append("duplicate source archive root directory")
-                seen.add(normalized)
+                root_seen = True
                 continue
             errors.append("source archive root member is not a directory")
             continue
-        if normalized in seen:
-            errors.append(f"duplicate source archive member: {normalized}")
-        seen.add(normalized)
 
-        if member.issym() or member.islnk():
-            errors.append(f"source archive links are not allowed: {normalized}")
-        elif member.isfile():
-            regular_files += 1
-            if member.size < 0:
-                errors.append(f"negative source archive member size: {normalized}")
+        parts = normalized.split("/")
+        for index in range(len(parts)):
+            prefix = "/".join(parts[: index + 1])
+            folded = prefix.casefold()
+            is_leaf = index == len(parts) - 1
+            component_is_dir = not is_leaf or member.isdir()
+            previous = nodes.get(folded)
+            if previous is not None:
+                previous_name, previous_is_dir, previous_explicit = previous
+                if previous_name != prefix:
+                    errors.append(f"case-colliding source archive path component: {prefix}")
+                    break
+                if previous_is_dir != component_is_dir:
+                    errors.append(f"file/directory source archive path conflict: {prefix}")
+                    break
+                if is_leaf and previous_explicit:
+                    errors.append(f"duplicate source archive member: {normalized}")
+                    break
+                if is_leaf:
+                    nodes[folded] = (prefix, component_is_dir, True)
             else:
-                expanded += member.size
-        elif not member.isdir():
-            errors.append(f"unsupported source archive member type: {normalized}")
+                nodes[folded] = (prefix, component_is_dir, is_leaf)
+        else:
+            if member.issym() or member.islnk():
+                errors.append(f"source archive links are not allowed: {normalized}")
+            elif member.isfile():
+                regular_files += 1
+                if member.size < 0:
+                    errors.append(f"negative source archive member size: {normalized}")
+                else:
+                    expanded += member.size
+            elif not member.isdir():
+                errors.append(f"unsupported source archive member type: {normalized}")
 
     if expanded > MAX_EXPANDED_BYTES:
         errors.append("source archive exceeds the expanded byte budget")
     if regular_files == 0:
         errors.append("source archive contains no regular files")
     return errors
-
 
 def verify_snapshot(payload_dir: Path, manifest_path: Path) -> list[str]:
     errors: list[str] = []
