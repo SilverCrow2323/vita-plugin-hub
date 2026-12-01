@@ -65,6 +65,20 @@ class VitaVpkVerificationTests(unittest.TestCase):
             self.assertEqual(result["app_version"], "00.21")
             self.assertEqual(result["entries"], 5)
 
+
+    def test_rejects_symlinked_vpk_input(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            actual = root / "actual.vpk"
+            alias = root / "alias.vpk"
+            make_vpk(actual)
+            try:
+                alias.symlink_to(actual)
+            except (OSError, NotImplementedError):
+                self.skipTest("symlink creation is not supported on this runner")
+            with self.assertRaisesRegex(VpkError, "regular non-symlink file"):
+                verify_vpk(str(alias), "VPHB00001", "VitaPluginHub", "00.21")
+
     def test_rejects_wrong_title_id(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "app.vpk"
