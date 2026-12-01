@@ -79,10 +79,13 @@ def parse_sfo(data: bytes) -> Dict[str, str]:
 
 def verify_vpk(path: str, title_id: str, title: str, app_version: str) -> Dict[str, object]:
     try:
-        if os.path.getsize(path) > MAX_VPK_BYTES:
-            raise VpkError("VPK archive exceeds the 64 MiB package limit")
+        input_stat = os.lstat(path)
     except OSError as exc:
         raise VpkError("cannot stat VPK: %s" % exc) from exc
+    if not stat.S_ISREG(input_stat.st_mode):
+        raise VpkError("VPK input must be a regular non-symlink file")
+    if input_stat.st_size > MAX_VPK_BYTES:
+        raise VpkError("VPK archive exceeds the 64 MiB package limit")
     try:
         archive = zipfile.ZipFile(path, "r")
     except (OSError, zipfile.BadZipFile) as exc:
