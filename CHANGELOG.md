@@ -24,3 +24,9 @@ This is a source release candidate. A stable VPK release is gated on a successfu
 ## 0.1.0-dev
 
 - Initial VitaSDK/libvita2d shell, catalog model and safety documentation.
+
+
+## Unreleased
+
+- The VPK verifier now uses lstat and rejects symlinked or special-file inputs before opening the archive.
+- Added a host regression for a symlinked VPK path; archive expansion budgets and existing package identity checks remain unchanged.
