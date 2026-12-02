@@ -57,6 +57,38 @@ class SourceSnapshotTests(unittest.TestCase):
             payload, manifest = write_snapshot(root, archive)
             self.assertEqual(verify_snapshot(payload, manifest), [])
 
+    def test_rejects_symlinked_payload_part_before_reading(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            archive = make_tar([("src/main.c", "file", b"ok")])
+            payload, manifest = write_snapshot(root, archive)
+            part = payload / "vph-source-00.b64"
+            outside = root / "outside.b64"
+            outside.write_text(part.read_text(encoding="ascii"), encoding="ascii")
+            part.unlink()
+            try:
+                part.symlink_to(outside)
+            except (OSError, NotImplementedError):
+                self.skipTest("symlinks are unavailable on this platform")
+            errors = verify_snapshot(payload, manifest)
+            self.assertTrue(any("Base64 source part path contains a symbolic link" in item
+                                for item in errors))
+
+    def test_rejects_symlinked_payload_directory(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            archive = make_tar([("src/main.c", "file", b"ok")])
+            payload, manifest = write_snapshot(root, archive)
+            alias = root / ".payload-alias"
+            payload.rename(alias)
+            try:
+                payload.symlink_to(alias, target_is_directory=True)
+            except (OSError, NotImplementedError):
+                self.skipTest("symlinks are unavailable on this platform")
+            errors = verify_snapshot(payload, manifest)
+            self.assertTrue(any("source payload path contains a symbolic link" in item
+                                for item in errors))
+
     def test_rejects_modified_base64_part(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
