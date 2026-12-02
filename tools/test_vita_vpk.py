@@ -104,7 +104,7 @@ class VitaVpkVerificationTests(unittest.TestCase):
     def test_rejects_unicode_format_controls_in_vpk_paths(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "app.vpk"
-            make_vpk(path, extra={"sce_sys/\\u202eicon.png": b"deceptive"})
+            make_vpk(path, extra={"sce_sys/\u202eicon.png": b"deceptive"})
             with self.assertRaisesRegex(VpkError, "unsafe VPK path"):
                 verify_vpk(str(path), "VPHB00001", "VitaPluginHub", "00.21")
 
