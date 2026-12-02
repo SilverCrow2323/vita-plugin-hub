@@ -33,3 +33,6 @@ This is a source release candidate. A stable VPK release is gated on a successfu
 
 - The VPK verifier now uses lstat and rejects symlinked or special-file inputs before opening the archive.
 - Added a host regression for a symlinked VPK path; archive expansion budgets and existing package identity checks remain unchanged.
+
+
+- VPK verification now rejects FIFO, socket, device and directory metadata on required file members; host regression covers a FIFO-marked executable entry.
