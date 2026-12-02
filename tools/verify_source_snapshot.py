@@ -8,6 +8,7 @@ import binascii
 import hashlib
 import io
 import re
+import stat
 import tarfile
 from pathlib import Path, PurePosixPath
 
@@ -110,8 +111,29 @@ def inspect_tar_archive(payload: bytes) -> list[str]:
         errors.append("source archive contains no regular files")
     return errors
 
+def _symlink_component(path: Path) -> Path | None:
+    absolute = Path(path).absolute()
+    for component in reversed((absolute, *absolute.parents)):
+        if component.is_symlink():
+            return component
+    return None
+
+
 def verify_snapshot(payload_dir: Path, manifest_path: Path) -> list[str]:
     errors: list[str] = []
+    unsafe = _symlink_component(payload_dir)
+    if unsafe is not None:
+        return [f"source payload path contains a symbolic link: {unsafe}"]
+    if not payload_dir.is_dir():
+        return ["source payload path must be an existing directory"]
+    unsafe = _symlink_component(manifest_path)
+    if unsafe is not None:
+        return [f"source manifest path contains a symbolic link: {unsafe}"]
+    try:
+        if not stat.S_ISREG(manifest_path.lstat().st_mode):
+            return ["source manifest must be a regular file"]
+    except OSError as exc:
+        return [f"cannot inspect source manifest: {exc}"]
     try:
         manifest = manifest_path.read_text(encoding="utf-8")
     except OSError as exc:
@@ -126,6 +148,18 @@ def verify_snapshot(payload_dir: Path, manifest_path: Path) -> list[str]:
     names = [part.name for part in parts]
     if names != EXPECTED_PARTS:
         return [f"expected ordered payload parts {EXPECTED_PARTS}, found {names}"]
+    for part in parts:
+        unsafe = _symlink_component(part)
+        if unsafe is not None:
+            errors.append(f"Base64 source part path contains a symbolic link: {unsafe}")
+            continue
+        try:
+            if not stat.S_ISREG(part.lstat().st_mode):
+                errors.append(f"Base64 source part must be a regular file: {part.name}")
+        except OSError as exc:
+            errors.append(f"cannot inspect Base64 source part {part.name}: {exc}")
+    if errors:
+        return errors
 
     try:
         encoded = "".join(
