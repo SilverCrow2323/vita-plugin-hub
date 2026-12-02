@@ -33,7 +33,7 @@ def make_sfo(values):
     return header + index + bytes(keys) + bytes(data)
 
 
-def make_vpk(path, title_id="VPHB00001", extra=None):
+def make_vpk(path, title_id="VPHB00001", extra=None, compression=zipfile.ZIP_DEFLATED):
     values = {
         "TITLE": "VitaPluginHub",
         "TITLE_ID": title_id,
@@ -50,7 +50,7 @@ def make_vpk(path, title_id="VPHB00001", extra=None):
     }
     if extra:
         files.update(extra)
-    with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+    with zipfile.ZipFile(path, "w", compression=compression) as archive:
         for name, payload in files.items():
             archive.writestr(name, payload)
 
@@ -158,6 +158,27 @@ class VitaVpkVerificationTests(unittest.TestCase):
             with self.assertRaisesRegex(VpkError, "symbolic links are not allowed"):
                 verify_vpk(str(path), "VPHB00001", "VitaPluginHub", "00.21")
 
+
+    def test_rejects_duplicate_plugin_catalog_keys(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "duplicate-plugins.vpk"
+            make_vpk(path, extra={"plugins.json": b'{"plugins":[],"plugins":[{"id":"x","id":"y"}]}'})
+            with self.assertRaisesRegex(VpkError, "duplicate JSON object key"):
+                verify_vpk(str(path), "VPHB00001", "VitaPluginHub", "00.21")
+
+    def test_rejects_oversized_plugin_catalog_before_json_parsing(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "oversized-plugins.vpk"
+            make_vpk(path, extra={"plugins.json": b'{"plugins":"' + b"x" * (1024 * 1024) + b'"}'})
+            with self.assertRaisesRegex(VpkError, "1 MiB catalog limit"):
+                verify_vpk(str(path), "VPHB00001", "VitaPluginHub", "00.21")
+
+    def test_rejects_zip_compression_not_supported_by_vita_package_contract(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "bzip2.vpk"
+            make_vpk(path, compression=zipfile.ZIP_BZIP2)
+            with self.assertRaisesRegex(VpkError, "unsupported VPK ZIP compression method"):
+                verify_vpk(str(path), "VPHB00001", "VitaPluginHub", "00.21")
 
 if __name__ == "__main__":
     unittest.main()
