@@ -3,6 +3,7 @@ import sys
 import tempfile
 import unittest
 import zipfile
+import zlib
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -30,6 +31,12 @@ def make_sfo(values):
     header = SFO_HEADER.pack(SFO_MAGIC, SFO_VERSION, key_table, data_table, len(entries))
     index = b"".join(SFO_ENTRY.pack(*entry) for entry in entries)
     return header + index + bytes(keys) + bytes(data)
+
+
+def make_png(width=128, height=128, bit_depth=8, color_type=6):
+    ihdr = struct.pack(">II", width, height) + bytes((bit_depth, color_type, 0, 0, 0))
+    crc = zlib.crc32(b"IHDR" + ihdr) & 0xFFFFFFFF
+    return b"\\x89PNG\\r\\n\\x1a\\n" + struct.pack(">I", 13) + b"IHDR" + ihdr + struct.pack(">I", crc)
 
 
 def make_vpk(path, title_id="VPHB00001", extra=None):
@@ -77,6 +84,29 @@ class VitaVpkVerificationTests(unittest.TestCase):
             make_vpk(path)
             with self.assertRaisesRegex(VpkError, "APP_VER mismatch"):
                 verify_vpk(str(path), "VPHB00001", "VitaPluginHub", "00.20")
+
+    def test_rejects_corrupted_icon_ihdr_crc(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "app.vpk"
+            icon = bytearray(make_png())
+            icon[29] ^= 0x01
+            make_vpk(path, extra={"sce_sys/icon0.png": bytes(icon)})
+            with self.assertRaisesRegex(VpkError, "IHDR CRC"):
+                verify_vpk(str(path), "VPHB00001", "VitaPluginHub", "00.21")
+
+    def test_rejects_invalid_icon_color_type_with_valid_crc(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "app.vpk"
+            make_vpk(path, extra={"sce_sys/icon0.png": make_png(color_type=7)})
+            with self.assertRaisesRegex(VpkError, "bit-depth/color-type"):
+                verify_vpk(str(path), "VPHB00001", "VitaPluginHub", "00.21")
+
+    def test_rejects_unicode_format_controls_in_vpk_paths(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "app.vpk"
+            make_vpk(path, extra={"sce_sys/\\u202eicon.png": b"deceptive"})
+            with self.assertRaisesRegex(VpkError, "unsafe VPK path"):
+                verify_vpk(str(path), "VPHB00001", "VitaPluginHub", "00.21")
 
     def test_rejects_missing_certificate(self):
         with tempfile.TemporaryDirectory() as directory:
