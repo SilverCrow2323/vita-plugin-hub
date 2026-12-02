@@ -132,8 +132,11 @@ def verify_vpk(path: str, title_id: str, title: str, app_version: str) -> Dict[s
             if info.filename.startswith("/") or "\\" in info.filename or ".." in entry_path.parts:
                 raise VpkError("unsafe VPK path: %s" % info.filename)
             mode = (info.external_attr >> 16) & 0xFFFF
+            file_type = stat.S_IFMT(mode)
             if stat.S_ISLNK(mode):
                 raise VpkError("symbolic links are not allowed: %s" % info.filename)
+            if file_type not in (0, stat.S_IFREG):
+                raise VpkError("special VPK file types are not allowed: %s" % info.filename)
             if info.flag_bits & 0x1:
                 raise VpkError("encrypted VPK entries are not supported: %s" % info.filename)
             if info.file_size > MAX_VPK_ENTRY_BYTES:
