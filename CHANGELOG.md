@@ -28,5 +28,8 @@ This is a source release candidate. A stable VPK release is gated on a successfu
 
 ## Unreleased
 
+- Bound the embedded plugin catalogue to 1 MiB and reject duplicate JSON object keys at any depth.
+- Reject ZIP compression methods outside stored/deflate before reading package payloads, matching the Vita package compatibility contract.
+
 - The VPK verifier now uses lstat and rejects symlinked or special-file inputs before opening the archive.
 - Added a host regression for a symlinked VPK path; archive expansion budgets and existing package identity checks remain unchanged.
