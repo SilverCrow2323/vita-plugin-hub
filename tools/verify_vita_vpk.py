@@ -10,6 +10,7 @@ import stat
 import struct
 import sys
 import zipfile
+import unicodedata
 from pathlib import Path, PurePosixPath
 from typing import Dict
 
@@ -88,6 +89,33 @@ def _reject_symlink_path(path: Path) -> None:
             raise VpkError("VPK path contains a symbolic link: %s" % current)
 
 
+def _validate_png_header(icon: bytes) -> None:
+    if len(icon) < 33 or not icon.startswith(PNG_MAGIC):
+        raise VpkError("sce_sys/icon0.png is not a valid PNG IHDR")
+    if struct.unpack(">I", icon[8:12])[0] != 13 or icon[12:16] != b"IHDR":
+        raise VpkError("sce_sys/icon0.png has an invalid PNG IHDR")
+    ihdr = icon[12:29]
+    expected_crc = struct.unpack(">I", icon[29:33])[0]
+    import zlib
+    if zlib.crc32(ihdr) & 0xFFFFFFFF != expected_crc:
+        raise VpkError("sce_sys/icon0.png has an invalid IHDR CRC")
+    width, height = struct.unpack(">II", icon[16:24])
+    bit_depth, color_type, compression, filter_method, interlace = icon[24:29]
+    valid_depths = {
+        0: {1, 2, 4, 8, 16},
+        2: {8, 16},
+        3: {1, 2, 4, 8},
+        4: {8, 16},
+        6: {8, 16},
+    }
+    if width == 0 or height == 0 or width > 0x7FFFFFFF or height > 0x7FFFFFFF:
+        raise VpkError("sce_sys/icon0.png has invalid dimensions")
+    if color_type not in valid_depths or bit_depth not in valid_depths[color_type]:
+        raise VpkError("sce_sys/icon0.png has invalid bit-depth/color-type")
+    if compression != 0 or filter_method != 0 or interlace not in (0, 1):
+        raise VpkError("sce_sys/icon0.png has invalid compression/filter/interlace")
+
+
 def verify_vpk(
     path: str,
     title_id: str,
@@ -132,7 +160,7 @@ def verify_vpk(
                 or name.startswith("/")
                 or "\\" in name
                 or ":" in name
-                or any(ord(char) < 32 or ord(char) == 127 for char in name)
+                or any(unicodedata.category(char) in {"Cc", "Cf", "Cs"} for char in name)
                 or ".." in entry_path.parts
             ):
                 raise VpkError("unsafe VPK path: %s" % name)
@@ -183,8 +211,7 @@ def verify_vpk(
                 raise VpkError("PARAM.SFO %s mismatch: expected %r, got %r" % (key, value, sfo.get(key)))
 
         icon = archive.read("sce_sys/icon0.png")
-        if not icon.startswith(PNG_MAGIC):
-            raise VpkError("sce_sys/icon0.png is not a PNG file")
+        _validate_png_header(icon)
         executable = archive.read("eboot.bin")
         if len(executable) < 64:
             raise VpkError("eboot.bin is unexpectedly small")
