@@ -52,3 +52,11 @@ Acceptance: a signed-off hardware matrix, reproducible VPK checksum and release 
 
 - Workflow evidence: https://github.com/SilverCrow2323/vita-plugin-hub/actions/runs/46180473724.
 - Catalog/host validation and Vita VPK build passed. The GitHub release-publish job was skipped, as required for this session. No physical Vita install or plugin activation is certified.
+
+
+## 2026-12-02 — Source snapshot path integrity
+
+- [x] Reject symlinked payload directories, manifest paths and Base64 parts before reading snapshot data.
+- [x] Require the manifest and every encoded payload part to be regular files.
+- [x] Add host regressions for a symlinked payload directory and a symlinked Base64 part.
+- [ ] Continue independent upstream/license review and physical Vita package verification; snapshot integrity alone does not establish source authenticity.
