@@ -18,6 +18,11 @@ SFO_ENTRY = struct.Struct("<HHIII")
 SFO_MAGIC = b"\x00PSF"
 SFO_VERSION = 0x00000101
 PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
+MAX_VPK_BYTES = 64 * 1024 * 1024
+MAX_VPK_UNCOMPRESSED_BYTES = 64 * 1024 * 1024
+MAX_VPK_ENTRY_BYTES = 32 * 1024 * 1024
+MAX_PLUGIN_CATALOG_BYTES = 1024 * 1024
+SUPPORTED_VPK_COMPRESSION = frozenset({zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED})
 REQUIRED_FILES = {
     "sce_sys/param.sfo",
     "sce_sys/icon0.png",
@@ -29,6 +34,27 @@ REQUIRED_FILES = {
 
 class VpkError(ValueError):
     """The VPK is malformed or its package identity is not as expected."""
+
+
+def _unique_json_object(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("duplicate JSON object key: %s" % key)
+        result[key] = value
+    return result
+
+
+def parse_plugin_catalog(payload: bytes) -> Dict[str, object]:
+    if len(payload) > MAX_PLUGIN_CATALOG_BYTES:
+        raise VpkError("plugins.json exceeds the 1 MiB catalog limit")
+    try:
+        catalog = json.loads(payload.decode("utf-8"), object_pairs_hook=_unique_json_object)
+    except (UnicodeDecodeError, ValueError) as exc:
+        raise VpkError("plugins.json is invalid: %s" % exc) from exc
+    if not isinstance(catalog, dict):
+        raise VpkError("plugins.json root must be an object")
+    return catalog
 
 
 def parse_sfo(data: bytes) -> Dict[str, str]:
@@ -76,6 +102,14 @@ def parse_sfo(data: bytes) -> Dict[str, str]:
 
 def verify_vpk(path: str, title_id: str, title: str, app_version: str) -> Dict[str, object]:
     try:
+        input_stat = os.lstat(path)
+    except OSError as exc:
+        raise VpkError("cannot stat VPK: %s" % exc) from exc
+    if not stat.S_ISREG(input_stat.st_mode):
+        raise VpkError("VPK input must be a regular non-symlink file")
+    if input_stat.st_size > MAX_VPK_BYTES:
+        raise VpkError("VPK archive exceeds the 64 MiB package limit")
+    try:
         archive = zipfile.ZipFile(path, "r")
     except (OSError, zipfile.BadZipFile) as exc:
         raise VpkError("cannot open VPK: %s" % exc) from exc
@@ -90,15 +124,26 @@ def verify_vpk(path: str, title_id: str, title: str, app_version: str) -> Dict[s
             extra = sorted(set(names) - REQUIRED_FILES)
             raise VpkError("VPK contents mismatch (missing=%r extra=%r)" % (missing, extra))
 
+        total_uncompressed = 0
         for info in infos:
             entry_path = PurePosixPath(info.filename)
+            if info.compress_type not in SUPPORTED_VPK_COMPRESSION:
+                raise VpkError("unsupported VPK ZIP compression method: %s" % info.filename)
             if info.filename.startswith("/") or "\\" in info.filename or ".." in entry_path.parts:
                 raise VpkError("unsafe VPK path: %s" % info.filename)
             mode = (info.external_attr >> 16) & 0xFFFF
+            file_type = stat.S_IFMT(mode)
             if stat.S_ISLNK(mode):
                 raise VpkError("symbolic links are not allowed: %s" % info.filename)
-            if info.file_size > 32 * 1024 * 1024:
+            if file_type not in (0, stat.S_IFREG):
+                raise VpkError("special VPK file types are not allowed: %s" % info.filename)
+            if info.flag_bits & 0x1:
+                raise VpkError("encrypted VPK entries are not supported: %s" % info.filename)
+            if info.file_size > MAX_VPK_ENTRY_BYTES:
                 raise VpkError("unexpectedly large VPK entry: %s" % info.filename)
+            total_uncompressed += info.file_size
+            if total_uncompressed > MAX_VPK_UNCOMPRESSED_BYTES:
+                raise VpkError("VPK expanded contents exceed the 64 MiB total limit")
 
         bad_member = archive.testzip()
         if bad_member is not None:
@@ -120,9 +165,7 @@ def verify_vpk(path: str, title_id: str, title: str, app_version: str) -> Dict[s
         executable = archive.read("eboot.bin")
         if len(executable) < 64:
             raise VpkError("eboot.bin is unexpectedly small")
-        catalog = json.loads(archive.read("plugins.json").decode("utf-8"))
-        if not isinstance(catalog, dict):
-            raise VpkError("plugins.json root must be an object")
+        catalog = parse_plugin_catalog(archive.read("plugins.json"))
         certificate = archive.read("cacert.pem")
         if b"-----BEGIN CERTIFICATE-----" not in certificate:
             raise VpkError("cacert.pem contains no PEM certificate")
