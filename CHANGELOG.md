@@ -13,6 +13,7 @@ This is a source release candidate. A stable VPK release is gated on a successfu
 - Added timestamped backups for available taiHEN and Ensō configuration files.
 - Added host-side catalog validation and smoke tests.
 - Added VitaSDK GitHub Actions build and tag-based release publication.
+- Hardened the embedded source snapshot verifier against case-folded path-component collisions and file/directory prefix conflicts; added host regression fixtures for both.
 
 ### Known limitations
 
