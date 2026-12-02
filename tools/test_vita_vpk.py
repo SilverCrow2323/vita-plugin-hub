@@ -180,5 +180,33 @@ class VitaVpkVerificationTests(unittest.TestCase):
             with self.assertRaisesRegex(VpkError, "unsupported VPK ZIP compression method"):
                 verify_vpk(str(path), "VPHB00001", "VitaPluginHub", "00.21")
 
+
+    def test_rejects_fifo_and_other_special_vpk_members(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "fifo-member.vpk"
+            values = {
+                "TITLE": "VitaPluginHub",
+                "TITLE_ID": "VPHB00001",
+                "APP_VER": "00.21",
+                "VERSION": "00.00",
+                "ATTRIBUTE": 0x00008000,
+            }
+            files = {
+                "sce_sys/param.sfo": make_sfo(values),
+                "sce_sys/icon0.png": b"\\x89PNG\\r\\n\\x1a\\n" + b"\\0" * 24,
+                "eboot.bin": b"SELF" + b"\\0" * 96,
+                "plugins.json": b'{"plugins":[]}',
+                "cacert.pem": b"-----BEGIN CERTIFICATE-----\\nAAAA\\n-----END CERTIFICATE-----\\n",
+            }
+            with zipfile.ZipFile(path, "w") as archive:
+                for name, payload in files.items():
+                    info = zipfile.ZipInfo(name)
+                    info.create_system = 3
+                    mode = stat.S_IFIFO if name == "eboot.bin" else stat.S_IFREG
+                    info.external_attr = (mode | 0o644) << 16
+                    archive.writestr(info, payload)
+            with self.assertRaisesRegex(VpkError, "special VPK file types"):
+                verify_vpk(str(path), "VPHB00001", "VitaPluginHub", "00.21")
+
 if __name__ == "__main__":
     unittest.main()
