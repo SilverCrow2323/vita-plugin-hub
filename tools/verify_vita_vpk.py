@@ -29,6 +29,7 @@ MAX_VPK_ENTRIES = 64
 MAX_VPK_EXPANDED_BYTES = 64 * 1024 * 1024
 MAX_VPK_ENTRY_BYTES = 32 * 1024 * 1024
 MAX_VPK_COMPRESSION_RATIO = 200
+MAX_VPK_ARCHIVE_BYTES = 128 * 1024 * 1024
 
 
 class VpkError(ValueError):
@@ -97,11 +98,18 @@ def verify_vpk(
     max_expanded_bytes: int = MAX_VPK_EXPANDED_BYTES,
     max_entry_bytes: int = MAX_VPK_ENTRY_BYTES,
     max_compression_ratio: float = MAX_VPK_COMPRESSION_RATIO,
+    max_archive_bytes: int = MAX_VPK_ARCHIVE_BYTES,
 ) -> Dict[str, object]:
     source = Path(path)
     _reject_symlink_path(source)
     if not source.is_file():
         raise VpkError("VPK path must be an existing regular file")
+    try:
+        archive_size = source.stat().st_size
+    except OSError as exc:
+        raise VpkError("cannot inspect VPK size: %s" % exc) from exc
+    if archive_size > max_archive_bytes:
+        raise VpkError("VPK exceeds the configured archive-size limit")
     try:
         archive = zipfile.ZipFile(source, "r")
     except (OSError, zipfile.BadZipFile) as exc:
