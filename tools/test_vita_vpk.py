@@ -134,5 +134,13 @@ class VitaVpkVerificationTests(unittest.TestCase):
                 verify_vpk(str(alias), "VPHB00001", "VitaPluginHub", "00.21")
 
 
+    def test_rejects_oversized_container_before_zip_directory_parsing(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "oversized.vpk"
+            path.write_bytes(b"V" * 32)
+            with self.assertRaisesRegex(VpkError, "archive-size limit"):
+                verify_vpk(str(path), "VPHB00001", "VitaPluginHub", "00.21", max_archive_bytes=16)
+
+
 if __name__ == "__main__":
     unittest.main()
